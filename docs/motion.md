@@ -44,7 +44,7 @@ At rest, the beam is sampled every 500 ms:
 ESPHome:
 - `Dispensed food scoops` is the number of loops with food, as stock reports it.
 - `Dispensed food quantity` is the raw count of GPIO14 edges.
-- `Outlet blocked` reflects `BLOCK_DOOR`, and an `esphome.feeder_fault` event with `fault: BLOCK_DOOR` is sent when a feed ends with the outlet blocked.
+- `Outlet blocked` follows the filtered idle state above. It keeps its value during a feed, since falling food covers the beam, and is read again as soon as the motor stops. An `esphome.feeder_fault` event with `fault: BLOCK_DOOR` is sent when a feed ends with the outlet blocked.
 
 ## One motor run
 
