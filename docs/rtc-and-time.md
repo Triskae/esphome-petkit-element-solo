@@ -14,7 +14,7 @@
 - If the RTC read fails, it retries after 60 s. After 11 failures in a row, it raises an error event.
 - When the app sends a new time, a jump of more than about 208 days, or any jump backwards, is refused.
 
-**Countdown timer.** The RTC's own countdown timer (registers `0x0E` / `0x0F`) is set to 60 minutes and acts as a hardware watchdog. It does not wake the ESP32.
+**Countdown timer.** The RTC's own countdown timer (registers `0x0E` / `0x0F`) is set to 60 minutes and acts as a hardware watchdog. It does not wake the ESP32. The stock firmware re-arms it every 60 s; if it runs out, some boards (measured on a V1.3) cut the power. The RTC is backed by a battery, so the timer stays armed after flashing another firmware.
 
 **Time sources.** There is no SNTP in the stock firmware: the time only comes from the PETKIT cloud or the app. Over BLE, the feeder sends its own time to relay devices; it does not receive time that way.
 
@@ -22,6 +22,7 @@
 
 ## ESPHome behaviour
 
+- At boot, `config.yaml` turns off the stock countdown timer and its interrupt. Without this, the boards above restart every hour. The RTC is then read again, because ESPHome's driver caches registers `0x00`–`0x0F` and `write_time` writes them all back: an old cache would arm the timer again.
 - At boot, `pcf8563.read_time` loads the RTC into the system clock. Schedules then run offline.
 - Two sources set the clock, and each sync writes the time back to the RTC (`on_time_sync` → `pcf8563.write_time`), so the next offline boot starts with a fresh time. The community config never wrote the RTC.
   - **Home Assistant time** over the API. This works even on networks that block NTP, which was the case on the first feeder flashed: its clock still read 1970 under the community config.
