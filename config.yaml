@@ -10,6 +10,17 @@ esphome:
   name: ${name}
   friendly_name: ${friendly_name}
   comment: Petkit Fresh Element Solo Pet Feeder
+  on_boot:
+    # The stock firmware uses the RTC countdown as a 60 min watchdog. It stays armed after
+    # flashing, and on some boards (V1.3) it cuts the power every hour. Turn it off.
+    - priority: 500
+      then:
+        - lambda: |-
+            id(rtc_time).write_byte(0x0E, 0x03);  // timer off
+            id(rtc_time).write_byte(0x01, 0x00);  // interrupts off, flags cleared
+        # Refresh the driver's register cache: write_time writes it back, timer included.
+        - pcf8563.read_time:
+            id: rtc_time
 
 esp32:
   variant: esp32

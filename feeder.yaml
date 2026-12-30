@@ -24,12 +24,12 @@ logger:
   level: DEBUG
 
 esphome:
-  on_boot:
-    priority: -100
-    then:
-      - delay: 1s
-      - pcf8563.read_time:
-          id: rtc_time
+  on_boot:  # a list, so it merges with the one in config.yaml instead of replacing it
+    - priority: -100
+      then:
+        - delay: 1s
+        - pcf8563.read_time:
+            id: rtc_time
 
 wifi:
   reboot_timeout: 0s  # keep feeding offline instead of rebooting every 15 min
