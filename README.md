@@ -2,7 +2,7 @@
 
 **Custom.** A replacement firmware for the PETKIT Fresh Element Solo (D4) cat feeder, with native Home Assistant integration.
 
-It feeds on its own schedule, offline and without Home Assistant, using the on-board RTC. Motor control, jam handling, sensors, buttons, sounds and power checks follow the stock firmware's behaviour, studied on a device owned by the author for interoperability purposes (see [Documentation](#documentation)). It started from a community ESPHome config and fixes several of its issues (see [docs/motion.md](docs/motion.md#changes-from-the-community-config)).
+It feeds on its own schedule, offline and without Home Assistant, using the on-board RTC. Motor control, jam handling, sensors, buttons, sounds and power checks follow the stock firmware's behaviour, studied on a device owned by the author for interoperability purposes (see [Documentation](#documentation)). It started from [n6ham's community ESPHome config](#credits-and-license) and fixes several of its issues (see [docs/motion.md](docs/motion.md#changes-from-the-community-config)).
 
 ## Quick start
 
@@ -119,13 +119,21 @@ These pages describe the device's behaviour in our own words. They contain no co
 - [ ] Schedules to the minute with repeat days
 
 
+## Credits and license
+
+- **n6ham** wrote the [community config](https://github.com/n6ham/esphome-configs/blob/master/petkit-fresh-element-solo.yaml) this firmware started from, published on [devices.esphome.io](https://devices.esphome.io/devices/Petkit-Fresh-Element-Solo-Pet-Feeder/). `feeder.yaml` still contains parts of it, modified since November 2026: mainly the 24 hourly schedule entities, the dispensed food sensors and the Home Assistant event scripts.
+- **lanrat** found that the RTC countdown acts as a hardware watchdog, and how to turn it off.
+
+The [devices.esphome.io repository](https://github.com/esphome/devices.esphome.io) is licensed under the GPL-3.0, so this project uses the same license: the [GNU General Public License v3.0](LICENSE). You may use, modify and share it under those terms.
+
+
 ## Disclaimer
 
 This is an independent, unofficial community project. It is **not affiliated with, endorsed by, sponsored by or supported by PETKIT** or any of its subsidiaries or partners.
 
 PETKIT, Fresh Element, Fresh Element Solo and the related names, logos and product designs are trademarks or registered trademarks of their respective owners. They are used here only to identify the hardware this firmware is meant for (nominative use). No affiliation is implied.
 
-This repository contains **no PETKIT code, firmware, binaries, keys or other proprietary material**. The behaviour of the original firmware was studied on a device owned by the author, for the sole purpose of interoperability: running the device with open-source software and controlling it locally. The documentation describes that behaviour in the author's own words. All code here is original.
+This repository contains **no PETKIT code, firmware, binaries, keys or other proprietary material**. The behaviour of the original firmware was studied on a device owned by the author, for the sole purpose of interoperability: running the device with open-source software and controlling it locally. The documentation describes that behaviour in the author's own words. The code is original, except for the parts of the community config listed in [Credits and license](#credits-and-license).
 
 **Use at your own risk.** Opening the device, flashing a custom firmware or modifying the hardware will most likely void your warranty, and may damage the device or harm the animals relying on it. Always keep a backup of the original firmware and check that your pet is fed. The software is provided "as is", without warranty of any kind, and the authors accept no liability for any damage or loss arising from its use.
 
