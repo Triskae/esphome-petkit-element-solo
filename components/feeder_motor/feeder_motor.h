@@ -92,33 +92,46 @@ class MotorController {
 
   // GPIO27 falling edge (grate closes the outlet). Counts once per closure.
   void on_grate_edge(uint32_t now) {
-    if (phase_ != Phase::RUNNING) return;
+    if (!turning_()) return;
     if (closed_) return;
     closed_ = true;
     last_loop_at_ = now;
     seg_done_++;
-    if (forward_) {
-      done_++;
-      if (loop_pulses_ > 0) valid_++;
-      last_uncovered_ = loop_uncovered_;
-      loop_pulses_ = 0;
-      loop_uncovered_ = 0;
+    if (!forward_) return;
+    if (redo_ > 0) {
+      redo_--;  // already counted before the jam
+      return;
     }
+    done_++;
+    if (loop_pulses_ > 0) valid_++;
+    last_uncovered_ = loop_uncovered_;
+    loop_pulses_ = 0;
+    loop_uncovered_ = 0;
   }
 
   // GPIO14 rising edge (something crosses the outlet beam).
   void on_outlet_rise() {
-    if (phase_ == Phase::RUNNING && forward_ && loop_pulses_ < 0xffff) loop_pulses_++;
+    if (turning_() && forward_ && loop_pulses_ < 0xffff) loop_pulses_++;
   }
 
   // Call every 10 ms. grate_low: GPIO27 low. outlet_covered: GPIO14 high.
   Drive tick(uint32_t now, float current_mv, bool grate_low, bool outlet_covered) {
-    if (phase_ != Phase::RUNNING) track_idle_grate_(now, grate_low);
+    if (turning_()) {
+      track_grate_(now, grate_low);
+    } else {
+      track_idle_grate_(now, grate_low);
+    }
     switch (phase_) {
       case Phase::IDLE:
         return Drive::SLEEP;
       case Phase::PAUSE:
-        if (now - phase_start_ >= cfg_.pause_ms) begin_segment_(next_forward_, next_loops_, now);
+        if (now - phase_start_ >= cfg_.pause_ms) {
+          if (reverse_loops_ > 0) {
+            begin_segment_(false, reverse_loops_, now);
+          } else {
+            go_on_(now);
+          }
+        }
         return phase_ == Phase::RUNNING ? run_drive_() : Drive::BRAKE;
       case Phase::CANCEL_WAIT:
         if (now - phase_start_ >= cfg_.cancel_pause_ms) {
@@ -139,7 +152,7 @@ class MotorController {
         }
         return Drive::BRAKE;
       case Phase::RUNNING:
-        return tick_running_(now, current_mv, grate_low, outlet_covered);
+        return tick_running_(now, current_mv, outlet_covered);
     }
     return Drive::SLEEP;
   }
@@ -154,10 +167,14 @@ class MotorController {
  private:
   enum class Phase : uint8_t { IDLE, RUNNING, PAUSE, CANCEL_WAIT, STOPPING };
 
+  // The motor turns, or still rolls on a little during the pause after a run.
+  bool turning_() const { return phase_ == Phase::RUNNING || phase_ == Phase::PAUSE; }
+
   Drive run_drive_() const { return forward_ ? Drive::FORWARD : Drive::REVERSE; }
 
   void reset_feed_() {
     done_ = 0;
+    redo_ = 0;
     valid_ = 0;
     attempts_ = 0;
     has_attempted_ = false;
@@ -168,6 +185,14 @@ class MotorController {
     loop_pulses_ = 0;
     loop_uncovered_ = 0;
     last_uncovered_ = 0;
+  }
+
+  // Stock: the closed latch follows GPIO27 only 300 ms after the last counted loop.
+  // ESPHome choice: a loop left backwards has to be turned again, and is not counted twice.
+  void track_grate_(uint32_t now, bool grate_low) {
+    if (now - last_loop_at_ < cfg_.grate_relatch_ms) return;
+    if (closed_ && !grate_low && !forward_) redo_++;
+    closed_ = grate_low;
   }
 
   void track_idle_grate_(uint32_t now, bool grate_low) {
@@ -189,9 +214,9 @@ class MotorController {
     phase_ = Phase::RUNNING;
   }
 
-  void pause_then_(bool forward, uint8_t loops, uint32_t now) {
-    next_forward_ = forward;
-    next_loops_ = loops;
+  // Brakes, then reverses for `reverse_loops`, or goes on forward if 0.
+  void pause_(uint8_t reverse_loops, uint32_t now) {
+    reverse_loops_ = reverse_loops;
     phase_ = Phase::PAUSE;
     phase_start_ = now;
   }
@@ -218,15 +243,23 @@ class MotorController {
   void after_run_(uint32_t now) {
     if (cancelling_) {
       finish_(cancel_result_(), now);
-    } else if (hold_) {
-      if (held_) {
-        target_ = uint8_t(target_ + cfg_.hold_chunk_loops);
-        begin_segment_(true, cfg_.hold_chunk_loops, now);  // stock: run again while held
-      } else {
-        finish_(Result::OK, now);
-      }
-    } else if (done_ < target_) {
-      begin_segment_(true, uint8_t(target_ - done_), now);  // stock "feed replenish"
+    } else if (!forward_) {
+      pause_(0, now);  // ESPHome choice: let the motor stop before it changes direction
+    } else {
+      go_on_(now);
+    }
+  }
+
+  // Goes forward for what is still due, or ends the feed.
+  void go_on_(uint32_t now) {
+    const int due = target_ - done_ + redo_;
+    if (cancelling_) {
+      begin_segment_(true, 1, now);  // a jam while closing the outlet: close it now
+    } else if (hold_ && held_) {
+      target_ = uint8_t(target_ + cfg_.hold_chunk_loops);
+      begin_segment_(true, cfg_.hold_chunk_loops, now);  // stock: run again while held
+    } else if (!hold_ && due > 0) {
+      begin_segment_(true, uint8_t(due), now);  // stock "feed replenish"
     } else {
       finish_(Result::OK, now);
     }
@@ -241,16 +274,13 @@ class MotorController {
     bool recent = has_attempted_ && (now - last_attempt_at_) <= cfg_.double_reverse_window_ms;
     has_attempted_ = true;
     last_attempt_at_ = now;
-    pause_then_(!forward_, recent ? 2 : 1, now);
+    pause_(!forward_ ? 0 : recent ? 2 : 1, now);
   }
 
-  Drive tick_running_(uint32_t now, float current_mv, bool grate_low, bool outlet_covered) {
+  Drive tick_running_(uint32_t now, float current_mv, bool outlet_covered) {
     const uint32_t elapsed = now - seg_start_;
     if (current_mv > feed_max_mv_) feed_max_mv_ = current_mv;
     if (forward_ && !outlet_covered && loop_uncovered_ < 0xffff) loop_uncovered_++;
-
-    // Stock: the closed latch follows GPIO27 only 300 ms after the last counted loop.
-    if (now - last_loop_at_ >= cfg_.grate_relatch_ms) closed_ = grate_low;
 
     if (seg_done_ >= seg_loops_) {
       after_run_(now);
@@ -284,6 +314,7 @@ class MotorController {
   bool cancelling_ = false;
   uint8_t target_ = 0;
   uint8_t done_ = 0;
+  uint8_t redo_ = 0;  // loops turned back after a jam, to turn again without counting them
   uint8_t valid_ = 0;
   uint8_t seg_loops_ = 0;
   uint8_t seg_done_ = 0;
@@ -293,8 +324,7 @@ class MotorController {
   bool over_ = false;
   uint32_t over_since_ = 0;
   uint32_t phase_start_ = 0;
-  bool next_forward_ = true;
-  uint8_t next_loops_ = 0;
+  uint8_t reverse_loops_ = 0;
   bool has_attempted_ = false;
   uint32_t last_attempt_at_ = 0;
   uint8_t attempts_ = 0;

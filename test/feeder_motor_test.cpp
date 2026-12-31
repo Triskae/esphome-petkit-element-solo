@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 
 using feeder::Drive;
 using feeder::MotorController;
@@ -134,8 +135,10 @@ static void overcurrent_reverses_then_resumes() {
   b.mv = 300;
   CHECK(b.run_for(520) == Drive::REVERSE);  // after the 500 ms pause
   b.turn(false);                            // one reverse loop: not a scoop
+  CHECK(b.last == Drive::BRAKE);            // stops before it changes direction
+  CHECK(b.run_for(520) == Drive::FORWARD);
+  b.turn(false);  // back where it jammed
   CHECK(b.m.loops_done() == 0);
-  CHECK(b.last == Drive::FORWARD);  // straight back to the scoops still due
   b.turn();
   CHECK(b.finish() == Result::OK);
   CHECK(b.m.loops_done() == 1);
@@ -229,6 +232,114 @@ static void covered_outlet_is_blocked() {
   CHECK(b.m.valid_loops() == 1);  // stock: all loops count when the outlet is blocked
 }
 
+// A rotor that really moves, to follow the net travel through jams. One step is 10 ms of
+// rotation; the grate is closed during the last CLOSED steps of each loop.
+struct Rotor {
+  static constexpr int LOOP = 530, CLOSED = 35, FOOD = 200;
+  MotorController m;
+  uint32_t t = 0;
+  int travel = 0;        // 0 = outlet just closed, before the first scoop
+  int served = 0;        // scoops that fell: a loop turned again drops nothing
+  int jam_at = -1;       // forward travel that jams (-1: none)
+  int jam_reversals = 0;  // reversals needed to free it
+  int back_jams = 0;     // first reversals that jam too, after back_travel steps
+  int back_travel = 0;
+  int coast = 0;         // steps the rotor rolls on after a run
+  int reversals = 0, reversed = 0, rolling = 0;
+  bool direct_flip = false;  // direction changed without a stop
+  Drive drive = Drive::SLEEP;
+
+  static int loop_of(int travel) { return (travel + 10 * LOOP) / LOOP - 10; }
+  static bool closed_at(int travel) { return (travel + 10 * LOOP) % LOOP >= LOOP - CLOSED; }
+  bool closed() const { return closed_at(travel - 1); }
+
+  void step() {
+    const bool forward = drive == Drive::FORWARD, reverse = drive == Drive::REVERSE;
+    const bool stuck = (forward && jam_at >= 0 && travel >= jam_at) ||
+                       (reverse && reversals <= back_jams && reversed >= back_travel);
+    const bool was_closed = closed();
+    if (forward || reverse) {
+      rolling = stuck ? 0 : forward ? coast : -coast;
+      if (!stuck) travel += forward ? 1 : -1;
+      if (reverse) reversed++;
+    } else if (rolling != 0) {
+      travel += rolling > 0 ? 1 : -1;
+      rolling += rolling > 0 ? -1 : 1;
+    }
+    const int loop = loop_of(travel);
+    if (loop == served && travel - loop * LOOP == FOOD) {
+      served++;
+      m.on_outlet_rise();
+    }
+    t += 10;
+    if (closed() && !was_closed) m.on_grate_edge(t);
+    const Drive next = m.tick(t, stuck ? 1000.0f : 300.0f, closed(), false);
+    if ((forward && next == Drive::REVERSE) || (reverse && next == Drive::FORWARD)) direct_flip = true;
+    if (next == Drive::REVERSE && !reverse) {
+      reversed = 0;
+      if (++reversals >= jam_reversals) jam_at = -1;
+    }
+    drive = next;
+  }
+  Result feed(uint8_t scoops) {
+    for (int i = 0; i < 210; i++) step();  // idle grate state settles
+    CHECK(m.start(scoops, t));
+    Result r = Result::NONE;
+    for (int i = 0; i < 20000 && r == Result::NONE; i++) {
+      step();
+      r = m.take_result();
+    }
+    return r;
+  }
+};
+
+// Jams anywhere in a feed, freed by the first, second or third reversal, with reversals that
+// jam too: the feed always makes its three loops, no more and no less.
+static void jams_do_not_change_the_scoops() {
+  int feeds = 0, wrong = 0;
+  for (int coast : {0, 10, 30, 50})
+    for (int jam_reversals : {1, 2, 3})
+      for (int back_jams : {0, 1, 2})
+        for (int back_travel : {60, 200, 400})
+          for (int jam_at = 2; jam_at < 3 * Rotor::LOOP - Rotor::CLOSED; jam_at += 13) {
+            Rotor r;
+            r.coast = coast;
+            r.jam_at = jam_at;
+            r.jam_reversals = jam_reversals;
+            r.back_jams = back_jams;
+            r.back_travel = back_travel;
+            const Result result = r.feed(3);
+            feeds++;
+            const bool in_place = r.closed() && Rotor::loop_of(r.travel - 1) == 2;
+            if (result != Result::OK || !in_place || r.direct_flip || r.served != 3 || r.m.loops_done() != 3 ||
+                r.m.valid_loops() != 3)
+              wrong++;
+          }
+  std::printf("%d feeds with jams, %d wrong\n", feeds, wrong);
+  CHECK(feeds > 10000 && wrong == 0);
+}
+
+static void cancel_during_unjam_closes_the_outlet() {
+  for (int after = 0; after < 1500; after += 7) {  // from the jam on
+    Rotor r;
+    r.jam_at = Rotor::LOOP + 250;
+    r.jam_reversals = 2;
+    for (int i = 0; i < 210; i++) r.step();
+    r.m.start(3, r.t);
+    while (r.m.attempts() == 0) r.step();
+    for (int i = 0; i < after; i++) r.step();
+    if (!r.m.busy()) break;
+    r.m.cancel(r.t);
+    Result result = Result::NONE;
+    for (int i = 0; i < 5000 && result == Result::NONE; i++) {
+      r.step();
+      result = r.m.take_result();
+    }
+    CHECK(result == Result::CANCELLED);
+    CHECK(r.closed());
+  }
+}
+
 int main() {
   normal_feed();
   open_outlet_adds_a_loop();
@@ -244,6 +355,8 @@ int main() {
   cancel_right_after_a_loop_reads_the_grate();
   hold_feed_runs_while_held();
   covered_outlet_is_blocked();
+  jams_do_not_change_the_scoops();
+  cancel_during_unjam_closes_the_outlet();
   if (failures == 0) std::printf("all tests passed\n");
   return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

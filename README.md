@@ -71,7 +71,7 @@ Extra features:
 
 A feed of N scoops is N grate loops, plus one if the outlet was open. Each loop is counted on the falling edge of GPIO27.
 
-**Jam.** If the current stays above 799 for more than 150 ms, the motor brakes and pauses 500 ms. It then turns the other way for 1 loop, or 2 if the previous attempt started less than 3 s earlier. After that, it goes forward again for the loops still due. After 5 attempts it gives up with `BLOCK_FOOD`.
+**Jam.** If the current stays above 799 for more than 150 ms, the motor brakes and pauses 500 ms. It then turns the other way for 1 loop, or 2 if the previous attempt started less than 3 s earlier. After that, it goes forward again for the loops still due. Loops turned back are turned again without being counted twice, so a cleared jam does not cost a portion ([details](docs/motion.md#after-a-run-the-replenish-step)). After 5 attempts it gives up with `BLOCK_FOOD`.
 
 **Timeout.** If a run times out, the result depends on the highest current of the feed:
 - below 700: `GRAT_ERR`;
