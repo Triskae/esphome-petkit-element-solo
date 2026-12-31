@@ -81,6 +81,10 @@ A jam while reversing flips the motor back to forward the same way, and counts a
 
 When a run ends normally, in either direction, the firmware compares the loops asked for the feed with the forward loops done. If some are missing, it starts a forward run for the rest. That is how a feed continues after an un-jam reverse.
 
+**Portions lost after a jam.** The stock count ignores how far the rotor went back. After two jams in a row, it reverses 2 loops, passes the last loop it had counted, and then counts that loop again on the way forward: the feed ends as complete with a portion missing.
+
+ESPHome corrects this. A loop left backwards is turned again without being counted, including when the rotor rolls on after braking. In [the simulated jams](../test/feeder_motor_test.cpp), a feed that ends normally has always made exactly the loops asked for. This has not been checked on a real jam.
+
 ## Cancelling
 
 A feed can be cancelled from the app, or with a short click of the FUNC button (see [hmi.md](hmi.md)). The firmware:
@@ -123,7 +127,7 @@ IDLE ──start(N) / start_hold()──► RUNNING ──loops counted──►
                                    │   ▲                                            (brake 200 ms, then sleep)
                       over-current │   │ after 500 ms
                                    ▼   │
-                                 PAUSE (brake) ──► RUNNING in the other direction, 1 or 2 loops
+                                 PAUSE (brake) ──► RUNNING in reverse, 1 or 2 loops ──► PAUSE ──► forward for the loops due
             cancel() ──► CANCEL_WAIT (100 ms) ──► outlet closed? end : one loop, then end
 ```
 
@@ -141,6 +145,9 @@ The stock firmware does not beep on faults, and neither does ESPHome.
 
 | Point | ESPHome choice | Why |
 |---|---|---|
+| Loops after a jam | Loops turned back are turned again, not counted twice | The stock count can end a feed one or more portions short (see [above](#after-a-run-the-replenish-step)). |
+| Jam while reversing | Goes forward for the loops still due, instead of 1 or 2 | A forward run longer than what is due would serve too much. |
+| End of a reverse run | 500 ms pause before going forward | The rotor stops before it changes direction, so its position stays known. |
 | Brake before sleep | 200 ms | The stock firmware brakes, then sleeps once idle; the exact delay depends on its task timing. |
 | A released hold feed | Reported as a normal end (`None`) | The stock firmware goes through its cancel path; for Home Assistant, a release is the expected way to end it. |
 
