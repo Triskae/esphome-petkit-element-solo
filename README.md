@@ -123,6 +123,7 @@ These pages describe the device's behaviour in our own words. They contain no co
 
 - **n6ham** wrote the [community config](https://github.com/n6ham/esphome-configs/blob/master/petkit-fresh-element-solo.yaml) this firmware started from, published on [devices.esphome.io](https://devices.esphome.io/devices/Petkit-Fresh-Element-Solo-Pet-Feeder/). `feeder.yaml` still contains parts of it, modified since November 2026: mainly the 24 hourly schedule entities, the dispensed food sensors and the Home Assistant event scripts.
 - **lanrat** found that the RTC countdown acts as a hardware watchdog, and how to turn it off.
+- **Oinq** found that a jam could cost a portion, and fixed it first in [esphome-petkit-solo](https://github.com/Oinq/esphome-petkit-solo). The simulated jams in the tests follow the same idea. Oinq also confirmed the RTC watchdog on a Revision B board.
 
 The [devices.esphome.io repository](https://github.com/esphome/devices.esphome.io) is licensed under the GPL-3.0, so this project uses the same license: the [GNU General Public License v3.0](LICENSE). You may use, modify and share it under those terms.
 
